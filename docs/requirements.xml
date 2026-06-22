@@ -1,0 +1,111 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<RequirementsAnalysis VERSION="0.2.0">
+  <Project>
+    <name>NemotronDictate</name>
+    <annotation>Меню-бар приложение для macOS, заменяющее системную диктовку Apple на локальную модель Nemotron 3.5 ASR в CoreML-версии. Запись активируется глобальной горячей клавишей, после остановки текст вставляется в активное текстовое поле, как если бы пользователь напечатал его с клавиатуры.</annotation>
+    <keywords>macOS, dictation, ASR, speech-to-text, Nemotron, CoreML, local ML, accessibility, hotkey, SwiftUI, menu-bar, Apple Silicon</keywords>
+  </Project>
+
+  <Actors>
+    <actor-User>Пользователь macOS, который диктует текст в любое активное текстовое поле.</actor-User>
+    <actor-System>macOS и её подсистемы: Accessibility, Input Monitoring, микрофон, CoreML.</actor-System>
+    <actor-Operator>Пользователь, запускающий CLI-утилиту или бенчмарк из терминала.</actor-Operator>
+  </Actors>
+
+  <UseCases>
+    <UC-001>
+      <Actor>User</Actor>
+      <Action>Нажать глобальную горячую клавишу (по умолчанию F6)</Action>
+      <Goal>Начать запись речи с микрофона</Goal>
+      <Preconditions>Приложение запущено, микрофон разрешён, горячая клавиша настроена</Preconditions>
+      <AcceptanceCriteria>Появляется оверлей виджета записи, AudioRecorder собирает 16kHz mono float сэмплы</AcceptanceCriteria>
+      <Priority>high</Priority>
+      <RelatedFlows>DF-001</RelatedFlows>
+    </UC-001>
+
+    <UC-002>
+      <Actor>User</Actor>
+      <Action>Нажать горячую клавишу повторно для остановки записи</Action>
+      <Goal>Получить транскрипцию речи и вставить её в активное поле ввода</Goal>
+      <Preconditions>Запись активна, модель доступна локально или может быть скачана</Preconditions>
+      <AcceptanceCriteria>Модель загружается, выполняется транскрипция, распознанный текст вставляется в текущее приложение через CGEvent, бенчмарк сохраняется</AcceptanceCriteria>
+      <Priority>high</Priority>
+      <RelatedFlows>DF-002</RelatedFlows>
+    </UC-002>
+
+    <UC-003>
+      <Actor>User</Actor>
+      <Action>Выбрать язык в меню приложения</Action>
+      <Goal>Указать язык распознавания: Russian, English (US) или Auto</Goal>
+      <Preconditions>Приложение запущено</Preconditions>
+      <AcceptanceCriteria>Выбор языка сохраняется в UserDefaults и передаётся в ModelService при следующей транскрипции</AcceptanceCriteria>
+      <Priority>medium</Priority>
+      <RelatedFlows>DF-002</RelatedFlows>
+    </UC-003>
+
+    <UC-004>
+      <Actor>User</Actor>
+      <Action>Включить режим Keep warm</Action>
+      <Goal>Держать модель загруженной в RAM между сессиями для ускорения повторного распознавания</Goal>
+      <Preconditions>Приложение запущено, достаточно свободной памяти</Preconditions>
+      <AcceptanceCriteria>Модель не выгружается после транскрипции в течение keepWarmTTL (300 с) или пока режим включён</AcceptanceCriteria>
+      <Priority>medium</Priority>
+      <RelatedFlows>DF-002</RelatedFlows>
+    </UC-004>
+
+    <UC-005>
+      <Actor>Operator</Actor>
+      <Action>Запустить CLI-утилиту nemotron с аудиофайлом</Action>
+      <Goal>Транскрибировать один или несколько аудиофайлов в терминале</Goal>
+      <Preconditions>CLI установлен, модель доступна, файлы существуют</Preconditions>
+      <AcceptanceCriteria>CLI загружает модель, декодирует аудио в 16kHz mono float, выводит текст в txt или JSON</AcceptanceCriteria>
+      <Priority>medium</Priority>
+      <RelatedFlows>DF-003</RelatedFlows>
+    </UC-005>
+
+    <UC-006>
+      <Actor>Operator</Actor>
+      <Action>Запустить NemotronDictateBenchmark</Action>
+      <Goal>Измерить холодную и тёплую загрузку модели, время инференса, RTF и пиковый расход RAM</Goal>
+      <Preconditions>Модель доступна локально или может быть скачана</Preconditions>
+      <AcceptanceCriteria>Бенчмарк выводит cold/warm load, inference time, RTF, peak RAM</AcceptanceCriteria>
+      <Priority>low</Priority>
+      <RelatedFlows>DF-004</RelatedFlows>
+    </UC-006>
+  </UseCases>
+
+  <NonGoals>
+    <item-1>Нет онлайн-распознавания речи — только локальная CoreML-модель.</item-1>
+    <item-2>Нет поддержки Windows или Linux.</item-2>
+    <item-3>Нет облачной синхронизации настроек пользователя.</item-3>
+    <item-4>Нет встроенного редактора транскрипций или истории распознаваний.</item-4>
+    <item-5>Нет голосовых команд управления (только диктовка).</item-5>
+  </NonGoals>
+
+  <Constraints>
+    <constraint-1>macOS 15.0 (Sequoia) или новее, Apple Silicon (M1/M2/M3/M4/M5).</constraint-1>
+    <constraint-2>Требуется разрешение Accessibility для вставки текста и глобальных горячих клавиш.</constraint-2>
+    <constraint-3>Требуется разрешение Input Monitoring для перехвата системной клавиши диктовки.</constraint-3>
+    <constraint-4>Требуется разрешение на использование микрофона.</constraint-4>
+    <constraint-5>Модель занимает ~650 MB на диске и пиково ~780 MB в RAM.</constraint-5>
+    <constraint-6>Приложение не sandboxed, так как использует CGEvent для вставки текста в другие приложения.</constraint-6>
+    <constraint-7>swift-tools-version: 5.10, фактически требуется Swift 6+ / Xcode 16+.</constraint-7>
+  </Constraints>
+
+  <Risks>
+    <risk-1>Перехват системной клавиши диктовки (F5 или dedicated Dictation key) может конфликтовать с macOS и требовать перезапуска tap.</risk-1>
+    <risk-2>Высокое потребление RAM в режиме keep-warm может приводить к выгрузке приложения системой при нехватке памяти.</risk-2>
+    <risk-3>Первый холодный запуск модели занимает 6+ секунд, что влияет на UX.</risk-3>
+    <risk-4>Вставка текста через CGEvent может не работать в защищённых приложениях (например, банковские приложения, некоторые поля паролей).</risk-4>
+    <risk-5>Отсутствие автоматических тестов повышает регрессионный риск при рефакторинге.</risk-5>
+    <risk-6>speech-swift зависит от внешнего репозитория по ветке main, что может привести к неожиданным изменениям API.</risk-6>
+  </Risks>
+
+  <OpenQuestions>
+    <question-1>Нужна ли поддержка других языков, кроме ru-RU, en-US и auto?</question-1>
+    <question-2>Нужен ли UI для выбора пользовательской папки кэша модели?</question-2>
+    <question-3>Нужно ли добавить автоматические unit- и integration-тесты для core-модулей?</question-3>
+    <question-4>Требуется ли подпись кода (code signing) для распространения .app?</question-4>
+    <question-5>Стоит ли заменить print-логи на структурированное логирование (os.log / swift-log) с correlationId?</question-5>
+  </OpenQuestions>
+</RequirementsAnalysis>

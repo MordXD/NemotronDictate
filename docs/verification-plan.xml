@@ -1,0 +1,359 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<VerificationPlan VERSION="0.2.0">
+  <GlobalPolicy>
+    <log-format-recommended>[ModuleName][functionName][BLOCK_NAME] message { correlationId, ... }</log-format-recommended>
+    <deterministic-first>true</deterministic-first>
+    <module-level-focus>Быстрые детерминированные проверки рядом с модулем (unit, contract, parser).</module-level-focus>
+    <wave-level-focus>Проверка затронутых поверхностей: сборка, бенчмарк, CLI на тестовом файле.</wave-level-focus>
+    <phase-level-focus>Полная сборка всех таргетов, ручной smoke-test UI, интеграционная уверенность.</phase-level-focus>
+    <autonomy-gate>Каждый shared-модуль должен иметь команды, сценарии, observable evidence и wave/phase follow-up перед длительной автономной работой.</autonomy-gate>
+    <redaction>Никогда не логировать аудиоданные, полные транскрипции конфиденциального содержания, пути к пользовательским файлам без необходимости и API-ключи.</redaction>
+  </GlobalPolicy>
+
+  <CriticalFlows>
+    <VF-001 NAME="CoreHappyPath" USE_CASES="UC-002" DATA_FLOW="DF-002" PRIORITY="high">
+      <scenario>Пользователь нажимает горячую клавишу, говорит, нажимает ещё раз — текст вставляется в активное поле.</scenario>
+      <expected-outcome>Распознанный текст появляется в активном приложении, бенчмарк сохраняется, виджет скрывается.</expected-outcome>
+      <required-signals>
+        <log-marker>[AppState][toggleRecording][BLOCK_TOGGLE_RECORDING]</log-marker>
+        <log-marker>[AudioRecorder][start][BLOCK_START_RECORDING]</log-marker>
+        <log-marker>[ModelService][transcribe][BLOCK_TRANSCRIBE_AUDIO]</log-marker>
+        <log-marker>[TextInjector][type][BLOCK_TYPE_TEXT]</log-marker>
+        <trace-sequence>BLOCK_TOGGLE_RECORDING -> BLOCK_START_RECORDING -> BLOCK_STOP_RECORDING -> BLOCK_LOAD_MODEL -> BLOCK_TRANSCRIBE_AUDIO -> BLOCK_TYPE_TEXT -> BLOCK_APPEND_BENCHMARK</trace-sequence>
+      </required-signals>
+    </VF-001>
+
+    <VF-002 NAME="HotkeyTrigger" USE_CASES="UC-001" DATA_FLOW="DF-001" PRIORITY="high">
+      <scenario>Глобальная горячая клавиша запускает запись.</scenario>
+      <expected-outcome>AppState переходит в isRecording == true, виджет появляется.</expected-outcome>
+      <required-signals>
+        <log-marker>[HotkeyManager][BLOCK_HANDLE_KEY_DOWN]</log-marker>
+        <log-marker>[AppState][startRecording][BLOCK_START_RECORDING]</log-marker>
+        <log-marker>[DictationWidget][BLOCK_SHOW_WIDGET]</log-marker>
+      </required-signals>
+    </VF-002>
+
+    <VF-003 NAME="CLISingleFile" USE_CASES="UC-005" DATA_FLOW="DF-003" PRIORITY="medium">
+      <scenario>Пользователь запускает nemotron recording.m4a и получает текст.</scenario>
+      <expected-outcome>CLI выводит распознанный текст; модель выгружается после завершения.</expected-outcome>
+      <required-signals>
+        <log-marker>[CLI][main][BLOCK_PROCESS_FILE]</log-marker>
+        <log-marker>[AudioFileLoader][loadSamples][BLOCK_LOAD_SAMPLES]</log-marker>
+      </required-signals>
+    </VF-003>
+
+    <VF-004 NAME="BenchmarkRun" USE_CASES="UC-006" DATA_FLOW="DF-004" PRIORITY="low">
+      <scenario>Пользователь запускает swift run NemotronDictateBenchmark.</scenario>
+      <expected-outcome>Бенчмарк завершается и выводит cold load, warm load, inference time, RTF, peak RAM.</expected-outcome>
+      <required-signals>
+        <log-marker>[Benchmark][main][BLOCK_BENCHMARK_INFERENCE]</log-marker>
+      </required-signals>
+    </VF-004>
+  </CriticalFlows>
+
+  <ModuleVerification>
+    <V-M-APP-STATE MODULE="M-APP-STATE" PRIORITY="high">
+      <test-files>
+        <file>Tests/NemotronDictateTests/AppStateTests.swift</file>
+      </test-files>
+      <module-checks>
+        <check-1>swift test --filter AppStateTests</check-1>
+        <check-2>swift build --product NemotronDictate</check-2>
+      </module-checks>
+      <scenarios>
+        <scenario-1 kind="success">После toggleRecording состояние isRecording == true, после повторного нажатия — false.</scenario-1>
+        <scenario-2 kind="failure">При ошибке загрузки модели statusMessage содержит "Error:".</scenario-2>
+        <scenario-3 kind="success">Настройки сохраняются и загружаются из UserDefaults.</scenario-3>
+      </scenarios>
+      <required-log-markers>
+        <marker-1>[AppState][toggleRecording][BLOCK_TOGGLE_RECORDING]</marker-1>
+        <marker-2>[AppState][transcribe][BLOCK_TRANSCRIBE]</marker-2>
+      </required-log-markers>
+      <required-trace-assertions>
+        <assertion-1>Failure path не должен вызывать TextInjector.type.</assertion-1>
+      </required-trace-assertions>
+      <wave-follow-up>Интеграционная проверка с ModelService и TextInjector.</wave-follow-up>
+      <phase-follow-up>Smoke-test UI: запись, остановка, вставка текста.</phase-follow-up>
+    </V-M-APP-STATE>
+
+    <V-M-MODEL-SERVICE MODULE="M-MODEL-SERVICE" PRIORITY="high">
+      <test-files>
+        <file>Tests/NemotronDictateTests/ModelServiceTests.swift</file>
+      </test-files>
+      <module-checks>
+        <check-1>swift test --filter ModelServiceTests</check-1>
+      </module-checks>
+      <scenarios>
+        <scenario-1 kind="success">Повторный вызов load возвращает кэшированную модель.</scenario-1>
+        <scenario-2 kind="success">После unload модель перезагружается заново.</scenario-2>
+        <scenario-3 kind="failure">Невалидный language не приводит к краху ( graceful error ).</scenario-3>
+      </scenarios>
+      <required-log-markers>
+        <marker-1>[ModelService][load][BLOCK_LOAD_MODEL]</marker-1>
+        <marker-2>[ModelService][transcribe][BLOCK_TRANSCRIBE_AUDIO]</marker-2>
+      </required-log-markers>
+      <wave-follow-up>Интеграция с AppState и Benchmark.</wave-follow-up>
+      <phase-follow-up>Проверка на реальном аудио.</phase-follow-up>
+    </V-M-MODEL-SERVICE>
+
+    <V-M-AUDIO-RECORDER MODULE="M-AUDIO-RECORDER" PRIORITY="high">
+      <test-files>
+        <file>Tests/NemotronDictateTests/AudioRecorderTests.swift</file>
+      </test-files>
+      <module-checks>
+        <check-1>swift test --filter AudioRecorderTests</check-1>
+      </module-checks>
+      <scenarios>
+        <scenario-1 kind="success">После start буфер пуст, isRecording == true.</scenario-1>
+        <scenario-2 kind="success">После stop возвращаются сэмплы в формате [Float].</scenario-2>
+        <scenario-3 kind="failure">Ошибка формата не приводит к краху.</scenario-3>
+      </scenarios>
+      <required-log-markers>
+        <marker-1>[AudioRecorder][start][BLOCK_START_RECORDING]</marker-1>
+        <marker-2>[AudioRecorder][stop][BLOCK_STOP_RECORDING]</marker-2>
+      </required-log-markers>
+      <wave-follow-up>Интеграция с AppState и DictationWidget.</wave-follow-up>
+      <phase-follow-up>Ручная проверка записи на реальном микрофоне.</phase-follow-up>
+    </V-M-AUDIO-RECORDER>
+
+    <V-M-TEXT-INJECTOR MODULE="M-TEXT-INJECTOR" PRIORITY="high">
+      <test-files>
+        <file>Tests/NemotronDictateTests/TextInjectorTests.swift</file>
+      </test-files>
+      <module-checks>
+        <check-1>swift test --filter TextInjectorTests</check-1>
+      </module-checks>
+      <scenarios>
+        <scenario-1 kind="success">Вставка ASCII-текста генерирует корректную последовательность CGEvent.</scenario-1>
+        <scenario-2 kind="success">Вставка Unicode (включая кириллицу) корректно кодируется в utf16.</scenario-2>
+        <scenario-3 kind="failure">Пустая строка не генерирует событий.</scenario-3>
+      </scenarios>
+      <required-log-markers>
+        <marker-1>[TextInjector][type][BLOCK_TYPE_TEXT]</marker-1>
+      </required-log-markers>
+      <wave-follow-up>Интеграция с AppState в реальном приложении.</wave-follow-up>
+      <phase-follow-up>Smoke-test вставки в TextEdit / Notes.</phase-follow-up>
+    </V-M-TEXT-INJECTOR>
+
+    <V-M-HOTKEY-MANAGER MODULE="M-HOTKEY-MANAGER" PRIORITY="medium">
+      <test-files>
+        <file>Tests/NemotronDictateTests/HotkeyManagerTests.swift</file>
+      </test-files>
+      <module-checks>
+        <check-1>swift test --filter HotkeyManagerTests</check-1>
+      </module-checks>
+      <scenarios>
+        <scenario-1 kind="success">Инициализация с валидным keyCode/modifierFlags создаёт tap.</scenario-1>
+        <scenario-2 kind="failure">Отсутствие Accessibility-разрешения не приводит к краху.</scenario-2>
+      </scenarios>
+      <required-log-markers>
+        <marker-1>[HotkeyManager][BLOCK_HANDLE_KEY_DOWN]</marker-1>
+      </required-log-markers>
+      <wave-follow-up>Ручная проверка горячей клавиши в собранном .app.</wave-follow-up>
+      <phase-follow-up>Проверка с разными комбинациями модификаторов.</phase-follow-up>
+    </V-M-HOTKEY-MANAGER>
+
+    <V-M-SYSTEM-DICTATION-INTERCEPTOR MODULE="M-SYSTEM-DICTATION-INTERCEPTOR" PRIORITY="medium">
+      <test-files>
+        <file>Tests/NemotronDictateTests/SystemDictationInterceptorTests.swift</file>
+      </test-files>
+      <module-checks>
+        <check-1>swift test --filter SystemDictationInterceptorTests</check-1>
+      </module-checks>
+      <scenarios>
+        <scenario-1 kind="success">Инициализация interceptor создаёт tap.</scenario-1>
+        <scenario-2 kind="success">invalidate корректно отключает tap.</scenario-2>
+      </scenarios>
+      <required-log-markers>
+        <marker-1>[SystemDictationInterceptor][BLOCK_INTERCEPT_DICTATION_KEY]</marker-1>
+      </required-log-markers>
+      <wave-follow-up>Ручная проверка dedicated Dictation key.</wave-follow-up>
+      <phase-follow-up>Проверка отсутствия конфликтов с пользовательским hotkey.</phase-follow-up>
+    </V-M-SYSTEM-DICTATION-INTERCEPTOR>
+
+    <V-M-DICTATION-WIDGET MODULE="M-DICTATION-WIDGET" PRIORITY="low">
+      <test-files>
+        <file>Tests/NemotronDictateTests/DictationWidgetTests.swift</file>
+      </test-files>
+      <module-checks>
+        <check-1>swift test --filter DictationWidgetTests</check-1>
+      </module-checks>
+      <scenarios>
+        <scenario-1 kind="success">show открывает панель и обнуляет таймер.</scenario-1>
+        <scenario-2 kind="success">hide запускает анимацию и скрывает панель.</scenario-2>
+      </scenarios>
+      <required-log-markers>
+        <marker-1>[DictationWidget][show][BLOCK_SHOW_WIDGET]</marker-1>
+        <marker-2>[DictationWidget][hide][BLOCK_HIDE_WIDGET]</marker-2>
+      </required-log-markers>
+      <wave-follow-up>Интеграция с AppState.</wave-follow-up>
+      <phase-follow-up>Accessibility-аудит SwiftUI View.</phase-follow-up>
+    </V-M-DICTATION-WIDGET>
+
+    <V-M-MENU-VIEW MODULE="M-MENU-VIEW" PRIORITY="low">
+      <test-files>
+        <file>Tests/NemotronDictateTests/MenuViewTests.swift</file>
+      </test-files>
+      <module-checks>
+        <check-1>swift test --filter MenuViewTests</check-1>
+      </module-checks>
+      <scenarios>
+        <scenario-1 kind="success">Изменение языка сохраняется в AppState.</scenario-1>
+        <scenario-2 kind="success">Переключение keep-warm обновляет UserDefaults.</scenario-2>
+      </scenarios>
+      <required-log-markers>
+        <marker-1>[MenuView][BLOCK_TOGGLE_KEEP_WARM]</marker-1>
+      </required-log-markers>
+      <wave-follow-up>Интеграция с AppState.</wave-follow-up>
+      <phase-follow-up>UI smoke-test в menu bar.</phase-follow-up>
+    </V-M-MENU-VIEW>
+
+    <V-M-BENCHMARK-STORE MODULE="M-BENCHMARK-STORE" PRIORITY="medium">
+      <test-files>
+        <file>Tests/NemotronDictateTests/BenchmarkStoreTests.swift</file>
+      </test-files>
+      <module-checks>
+        <check-1>swift test --filter BenchmarkStoreTests</check-1>
+      </module-checks>
+      <scenarios>
+        <scenario-1 kind="success">append добавляет валидную JSONL-строку.</scenario-1>
+        <scenario-2 kind="success">clear удаляет файл лога.</scenario-2>
+      </scenarios>
+      <required-log-markers>
+        <marker-1>[BenchmarkStore][append][BLOCK_APPEND_BENCHMARK]</marker-1>
+      </required-log-markers>
+      <wave-follow-up>Интеграция с AppState.</wave-follow-up>
+      <phase-follow-up>Проверка формата benchmarks.jsonl.</phase-follow-up>
+    </V-M-BENCHMARK-STORE>
+
+    <V-M-CLI MODULE="M-CLI" PRIORITY="medium">
+      <test-files>
+        <file>Tests/NemotronDictateCLITests/ArgumentsTests.swift</file>
+      </test-files>
+      <module-checks>
+        <check-1>swift test --filter ArgumentsTests</check-1>
+        <check-2>swift build --product NemotronDictateCLI</check-2>
+      </module-checks>
+      <scenarios>
+        <scenario-1 kind="success">Парсинг флагов -l, -o, -f, --keep-warm.</scenario-1>
+        <scenario-2 kind="failure">Отсутствие файлов выдаёт ArgumentError.missingFiles.</scenario-2>
+        <scenario-3 kind="failure">Невалидный формат выдаёт ArgumentError.invalidFormat.</scenario-3>
+      </scenarios>
+      <required-log-markers>
+        <marker-1>[CLI][main][BLOCK_PROCESS_FILE]</marker-1>
+      </required-log-markers>
+      <wave-follow-up>Запуск CLI на тестовом аудиофайле.</wave-follow-up>
+      <phase-follow-up>Batch-обработка с --keep-warm.</phase-follow-up>
+    </V-M-CLI>
+
+    <V-M-AUDIO-FILE-LOADER MODULE="M-AUDIO-FILE-LOADER" PRIORITY="medium">
+      <test-files>
+        <file>Tests/NemotronDictateCLITests/AudioFileLoaderTests.swift</file>
+      </test-files>
+      <module-checks>
+        <check-1>swift test --filter AudioFileLoaderTests</check-1>
+      </module-checks>
+      <scenarios>
+        <scenario-1 kind="success">16kHz mono wav возвращает ожидаемое количество сэмплов.</scenario-1>
+        <scenario-2 kind="success">44.1kHz stereo mp3 конвертируется в 16kHz mono.</scenario-2>
+        <scenario-3 kind="failure">Несуществующий файл выдаёт AudioFileLoaderError.cannotOpen.</scenario-3>
+      </scenarios>
+      <required-log-markers>
+        <marker-1>[AudioFileLoader][loadSamples][BLOCK_LOAD_SAMPLES]</marker-1>
+      </required-log-markers>
+      <wave-follow-up>Интеграция с CLI.</wave-follow-up>
+      <phase-follow-up>Проверка на m4a, wav, mp3.</phase-follow-up>
+    </V-M-AUDIO-FILE-LOADER>
+
+    <V-M-BENCHMARK MODULE="M-BENCHMARK" PRIORITY="low">
+      <module-checks>
+        <check-1>swift build --product NemotronDictateBenchmark</check-1>
+        <check-2>swift run NemotronDictateBenchmark</check-2>
+      </module-checks>
+      <scenarios>
+        <scenario-1 kind="success">Бенчмарк завершается и выводит метрики.</scenario-1>
+      </scenarios>
+      <required-log-markers>
+        <marker-1>[Benchmark][main][BLOCK_BENCHMARK_INFERENCE]</marker-1>
+      </required-log-markers>
+      <wave-follow-up>Сравнение cold/warm load после изменений ModelService.</wave-follow-up>
+      <phase-follow-up>Проверка peak RAM на целевом Mac.</phase-follow-up>
+    </V-M-BENCHMARK>
+
+    <V-M-DOWNLOAD-MODEL MODULE="M-DOWNLOAD-MODEL" PRIORITY="low">
+      <module-checks>
+        <check-1>python3 Scripts/download-model.py --dry-run</check-1>
+        <check-2>python3 Scripts/download-model.py --offline</check-2>
+      </module-checks>
+      <scenarios>
+        <scenario-1 kind="success">--dry-run выводит список файлов без скачивания.</scenario-1>
+        <scenario-2 kind="success">--offline проверяет существующий кэш.</scenario-2>
+      </scenarios>
+      <wave-follow-up>Проверка докачки после прерывания.</wave-follow-up>
+      <phase-follow-up>Проверка полного скачивания в чистый кэш.</phase-follow-up>
+    </V-M-DOWNLOAD-MODEL>
+  </ModuleVerification>
+
+  <PhaseGates>
+    <Gate-Phase-1 PHASE="Phase-1">
+      <goal>Foundation-модули собираются и бенчмарк проходит.</goal>
+      <commands>
+        <command-1>swift build --product NemotronDictateBenchmark</command-1>
+        <command-2>swift run NemotronDictateBenchmark</command-2>
+      </commands>
+      <required-evidence>
+        <evidence-1>Бенчмарк выводит cold load, warm load, inference time, RTF, peak RAM.</evidence-1>
+      </required-evidence>
+    </Gate-Phase-1>
+
+    <Gate-Phase-2 PHASE="Phase-2">
+      <goal>Горячие клавиши и перехват системной диктовки работают вручную.</goal>
+      <commands>
+        <command-1>make app</command-1>
+        <command-2>Запуск NemotronDictate.app и проверка горячей клавиши.</command-2>
+      </commands>
+      <required-evidence>
+        <evidence-1>Нажатие hotkey запускает запись, повторное — останавливает.</evidence-1>
+      </required-evidence>
+    </Gate-Phase-2>
+
+    <Gate-Phase-3 PHASE="Phase-3">
+      <goal>UI доступен и отзывчив.</goal>
+      <commands>
+        <command-1>swift build --product NemotronDictate</command-1>
+      </commands>
+      <required-evidence>
+        <evidence-1>Меню открывается, виджет появляется при записи, настройки сохраняются.</evidence-1>
+      </required-evidence>
+    </Gate-Phase-3>
+
+    <Gate-Phase-4 PHASE="Phase-4">
+      <goal>CLI корректно транскрибирует аудиофайлы.</goal>
+      <commands>
+        <command-1>swift build --product NemotronDictateCLI</command-1>
+        <command-2>swift run NemotronDictateCLI test.wav --format json</command-2>
+      </commands>
+      <required-evidence>
+        <evidence-1>CLI возвращает JSON с полями file, text, language, durationSeconds, inferenceTimeMs.</evidence-1>
+      </required-evidence>
+    </Gate-Phase-4>
+
+    <Gate-Phase-5 PHASE="Phase-5">
+      <goal>Core-модули покрыты детерминированными тестами, логи структурированы.</goal>
+      <commands>
+        <command-1>swift test</command-1>
+        <command-2>swift build --product NemotronDictate --product NemotronDictateCLI --product NemotronDictateBenchmark</command-2>
+      </commands>
+      <required-evidence>
+        <evidence-1>Все тесты проходят.</evidence-1>
+        <evidence-2>В продакшен-путях нет print; используется структурированный logger.</evidence-2>
+      </required-evidence>
+    </Gate-Phase-5>
+  </PhaseGates>
+
+  <FailurePackets>
+    <packet-template>
+      <expected-fields>scenario, expected-evidence, observed-evidence, first-divergent-block, next-action</expected-fields>
+    </packet-template>
+  </FailurePackets>
+</VerificationPlan>

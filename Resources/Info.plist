@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>en</string>
+    <key>CFBundleExecutable</key>
+    <string>NemotronDictate</string>
+    <key>CFBundleIdentifier</key>
+    <string>com.gelman.NemotronDictate</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>NemotronDictate</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>1.0</string>
+    <key>CFBundleVersion</key>
+    <string>1</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>15.0</string>
+    <key>LSUIElement</key>
+    <true/>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>NemotronDictate needs microphone access to transcribe your speech locally.</string>
+    <key>NSAccessibilityUsageDescription</key>
+    <string>NemotronDictate needs accessibility and input monitoring access to intercept the dictation key, listen for global hotkeys, and type transcribed text into the active field.</string>
+    <key>NSInputMonitoringUsageDescription</key>
+    <string>NemotronDictate needs input monitoring access to intercept the system dictation key (F5) before macOS handles it.</string>
+</dict>
+</plist>

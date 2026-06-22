@@ -1,0 +1,170 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<KnowledgeGraph>
+  <Project NAME="NemotronDictate" VERSION="0.2.0">
+    <keywords>macOS, dictation, ASR, speech-to-text, Nemotron, CoreML, local ML, accessibility, hotkey, SwiftUI, menu-bar, Apple Silicon</keywords>
+    <annotation>Меню-бар приложение для macOS, заменяющее системную диктовку Apple на локальную модель Nemotron 3.5 ASR в CoreML-версии.</annotation>
+
+    <M-APP-STATE NAME="AppState" TYPE="CORE_LOGIC" STATUS="implemented">
+      <purpose>Центральный объект состояния приложения и жизненный цикл диктовки.</purpose>
+      <path>Sources/NemotronDictate/AppState.swift</path>
+      <depends>M-MODEL-SERVICE, M-AUDIO-RECORDER, M-TEXT-INJECTOR, M-HOTKEY-MANAGER, M-SYSTEM-DICTATION-INTERCEPTOR, M-DICTATION-WIDGET, M-BENCHMARK-STORE</depends>
+      <verification-ref>V-M-APP-STATE</verification-ref>
+      <annotations>
+        <fn-toggleRecording PURPOSE="Запуск/остановка записи" />
+        <fn-startRecording PURPOSE="Начать запись и показать виджет" />
+        <fn-stopRecording PURPOSE="Остановить запись и запустить транскрипцию" />
+        <fn-transcribe PURPOSE="Async транскрипция с бенчмарком" />
+        <fn-setShortcut PURPOSE="Установка глобальной горячей клавиши" />
+        <type-AppSettings PURPOSE="Кодабельные настройки приложения" />
+        <type-BenchmarkEntry PURPOSE="Запись бенчмарка в JSONL" />
+      </annotations>
+    </M-APP-STATE>
+
+    <M-MODEL-SERVICE NAME="ModelService" TYPE="CORE_LOGIC" STATUS="implemented">
+      <purpose>Актор-обёртка над NemotronStreamingASRModel: lazy load, inference, unload.</purpose>
+      <path>Sources/NemotronDictate/ModelService.swift</path>
+      <depends>NemotronStreamingASR (external)</depends>
+      <verification-ref>V-M-MODEL-SERVICE</verification-ref>
+      <annotations>
+        <fn-load PURPOSE="Загрузить модель по требованию" />
+        <fn-transcribe PURPOSE="Распознать аудио-сэмплы" />
+        <fn-unload PURPOSE="Выгрузить модель из памяти" />
+      </annotations>
+    </M-MODEL-SERVICE>
+
+    <M-AUDIO-RECORDER NAME="AudioRecorder" TYPE="CORE_LOGIC" STATUS="implemented">
+      <purpose>Запись с микрофона и конвертация в 16kHz mono float.</purpose>
+      <path>Sources/NemotronDictate/AudioRecorder.swift</path>
+      <depends>AVFoundation, Combine</depends>
+      <verification-ref>V-M-AUDIO-RECORDER</verification-ref>
+      <annotations>
+        <fn-start PURPOSE="Начать запись" />
+        <fn-stop PURPOSE="Остановить запись и вернуть сэмплы" />
+        <var-levelPublisher PURPOSE="Publisher уровня аудиосигнала" />
+      </annotations>
+    </M-AUDIO-RECORDER>
+
+    <M-TEXT-INJECTOR NAME="TextInjector" TYPE="CORE_LOGIC" STATUS="implemented">
+      <purpose>Вставка текста в активное приложение через CGEvent unicode strings.</purpose>
+      <path>Sources/NemotronDictate/TextInjector.swift</path>
+      <depends>CoreGraphics</depends>
+      <verification-ref>V-M-TEXT-INJECTOR</verification-ref>
+      <annotations>
+        <fn-type PURPOSE="Посимвольная вставка текста" />
+      </annotations>
+    </M-TEXT-INJECTOR>
+
+    <M-HOTKEY-MANAGER NAME="HotkeyManager" TYPE="INTEGRATION" STATUS="implemented">
+      <purpose>Глобальный hotkey через CGEventTap.</purpose>
+      <path>Sources/NemotronDictate/HotkeyManager.swift</path>
+      <depends>CoreGraphics, ApplicationServices</depends>
+      <verification-ref>V-M-HOTKEY-MANAGER</verification-ref>
+      <annotations>
+        <fn-installTap PURPOSE="Создание и запуск CGEventTap" />
+      </annotations>
+    </M-HOTKEY-MANAGER>
+
+    <M-SYSTEM-DICTATION-INTERCEPTOR NAME="SystemDictationInterceptor" TYPE="INTEGRATION" STATUS="implemented">
+      <purpose>Перехват dedicated Dictation key (keyCode 176) до обработки macOS.</purpose>
+      <path>Sources/NemotronDictate/SystemDictationInterceptor.swift</path>
+      <depends>CoreGraphics, ApplicationServices</depends>
+      <verification-ref>V-M-SYSTEM-DICTATION-INTERCEPTOR</verification-ref>
+      <annotations>
+        <fn-installTap PURPOSE="Создание перехватчика системной диктовки" />
+        <fn-invalidate PURPOSE="Отключение перехватчика" />
+      </annotations>
+    </M-SYSTEM-DICTATION-INTERCEPTOR>
+
+    <M-DICTATION-WIDGET NAME="DictationWidget" TYPE="UI_COMPONENT" STATUS="implemented">
+      <purpose>Оверлей виджета записи.</purpose>
+      <path>Sources/NemotronDictate/DictationWidgetManager.swift, DictationWidgetView.swift, AudioWaveformView.swift</path>
+      <depends>M-AUDIO-RECORDER, AppKit, SwiftUI, Combine</depends>
+      <verification-ref>V-M-DICTATION-WIDGET</verification-ref>
+      <annotations>
+        <fn-show PURPOSE="Показать виджет" />
+        <fn-hide PURPOSE="Скрыть виджет" />
+        <class-DictationWidgetManager PURPOSE="Управление панелью виджета" />
+      </annotations>
+    </M-DICTATION-WIDGET>
+
+    <M-MENU-VIEW NAME="MenuView" TYPE="UI_COMPONENT" STATUS="implemented">
+      <purpose>Меню в строке меню и SwiftUI интерфейс настроек.</purpose>
+      <path>Sources/NemotronDictate/MenuView.swift, NemotronDictateApp.swift</path>
+      <depends>M-APP-STATE, SwiftUI, AppKit</depends>
+      <verification-ref>V-M-MENU-VIEW</verification-ref>
+      <annotations>
+        <struct-MenuView PURPOSE="SwiftUI View меню" />
+        <struct-NemotronDictateApp PURPOSE="Точка входа SwiftUI приложения" />
+      </annotations>
+    </M-MENU-VIEW>
+
+    <M-BENCHMARK-STORE NAME="BenchmarkStore" TYPE="UTILITY" STATUS="implemented">
+      <purpose>Сохранение бенчмарков в JSONL.</purpose>
+      <path>Sources/NemotronDictate/AppState.swift</path>
+      <depends>Foundation</depends>
+      <verification-ref>V-M-BENCHMARK-STORE</verification-ref>
+      <annotations>
+        <fn-append PURPOSE="Добавить запись бенчмарка" />
+        <fn-clear PURPOSE="Очистить лог" />
+        <type-BenchmarkEntry PURPOSE="Структура записи бенчмарка" />
+      </annotations>
+    </M-BENCHMARK-STORE>
+
+    <M-CLI NAME="NemotronDictateCLI" TYPE="ENTRY_POINT" STATUS="implemented">
+      <purpose>Консольная утилита для транскрипции аудиофайлов.</purpose>
+      <path>Sources/NemotronDictateCLI/NemotronDictateCLI.swift, Arguments.swift</path>
+      <depends>M-AUDIO-FILE-LOADER, NemotronStreamingASR (external)</depends>
+      <verification-ref>V-M-CLI</verification-ref>
+      <annotations>
+        <fn-main PURPOSE="Точка входа CLI" />
+        <fn-parseArguments PURPOSE="Парсинг аргументов командной строки" />
+        <type-TranscriptionResult PURPOSE="Результат транскрипции для JSON" />
+      </annotations>
+    </M-CLI>
+
+    <M-AUDIO-FILE-LOADER NAME="AudioFileLoader" TYPE="UTILITY" STATUS="implemented">
+      <purpose>Декодирование аудиофайлов в 16kHz mono float.</purpose>
+      <path>Sources/NemotronDictateCLI/AudioFileLoader.swift</path>
+      <depends>AVFoundation</depends>
+      <verification-ref>V-M-AUDIO-FILE-LOADER</verification-ref>
+      <annotations>
+        <fn-loadSamples PURPOSE="Загрузить сэмплы из аудиофайла" />
+        <var-targetSampleRate PURPOSE="Целевая частота дискретизации 16000" />
+      </annotations>
+    </M-AUDIO-FILE-LOADER>
+
+    <M-BENCHMARK NAME="NemotronDictateBenchmark" TYPE="ENTRY_POINT" STATUS="implemented">
+      <purpose>Бенчмарк производительности модели.</purpose>
+      <path>Sources/NemotronDictateBenchmark/main.swift</path>
+      <depends>NemotronStreamingASR (external)</depends>
+      <verification-ref>V-M-BENCHMARK</verification-ref>
+      <annotations>
+        <fn-main PURPOSE="Точка входа бенчмарка" />
+        <fn-startHeartbeat PURPOSE="Heartbeat для долгих операций" />
+      </annotations>
+    </M-BENCHMARK>
+
+    <M-DOWNLOAD-MODEL NAME="DownloadModelScript" TYPE="SCRIPT" STATUS="implemented">
+      <purpose>Python-скрипт скачивания CoreML-модели с HuggingFace.</purpose>
+      <path>Scripts/download-model.py</path>
+      <depends>Python 3 stdlib</depends>
+      <verification-ref>V-M-DOWNLOAD-MODEL</verification-ref>
+      <annotations>
+        <fn-download_with_retries PURPOSE="Скачивание файла с ретраями" />
+        <fn-fetch_file_list PURPOSE="Получение списка файлов репозитория" />
+      </annotations>
+    </M-DOWNLOAD-MODEL>
+
+    <!-- CrossLinks: dependency graph edges -->
+    <CrossLink from="M-APP-STATE" to="M-MODEL-SERVICE" relation="uses" />
+    <CrossLink from="M-APP-STATE" to="M-AUDIO-RECORDER" relation="uses" />
+    <CrossLink from="M-APP-STATE" to="M-TEXT-INJECTOR" relation="uses" />
+    <CrossLink from="M-APP-STATE" to="M-HOTKEY-MANAGER" relation="uses" />
+    <CrossLink from="M-APP-STATE" to="M-SYSTEM-DICTATION-INTERCEPTOR" relation="uses" />
+    <CrossLink from="M-APP-STATE" to="M-DICTATION-WIDGET" relation="uses" />
+    <CrossLink from="M-APP-STATE" to="M-BENCHMARK-STORE" relation="uses" />
+    <CrossLink from="M-DICTATION-WIDGET" to="M-AUDIO-RECORDER" relation="subscribes-to-audio-level" />
+    <CrossLink from="M-MENU-VIEW" to="M-APP-STATE" relation="drives" />
+    <CrossLink from="M-CLI" to="M-AUDIO-FILE-LOADER" relation="uses" />
+  </Project>
+</KnowledgeGraph>

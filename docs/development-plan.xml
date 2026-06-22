@@ -1,0 +1,495 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<DevelopmentPlan VERSION="0.2.0">
+  <ArchitectureNotes>
+    <objective>Создать надёжное локальное приложение для диктовки с минимальной задержкой, управляемым потреблением RAM и понятным UX через меню-бар и оверлей.</objective>
+    <non-goal>Не строить универсальную платформу распознавания речи или облачный сервис.</non-goal>
+    <risk-1>Высокая связность UI-логики и permissions в AppState; рефакторинг должен сохранять порядок инициализации.</risk-1>
+    <risk-2>NemotronStreamingASRModel не Sendable; инференс должен оставаться изолированным внутри ModelService actor.</risk-2>
+  </ArchitectureNotes>
+
+  <Modules>
+    <M-APP-STATE NAME="AppState" TYPE="CORE_LOGIC" LAYER="2" ORDER="1" STATUS="implemented">
+      <contract>
+        <purpose>Центральный объект состояния приложения: управляет записью, загрузкой модели, настройками, бенчмарками и жизненным циклом.</purpose>
+        <inputs>
+          <param name="hotkey" type="KeyboardShortcut / CGEventFlags" />
+          <param name="language" type="String" />
+          <param name="keepWarmEnabled" type="Bool" />
+          <param name="interceptSystemDictation" type="Bool" />
+        </inputs>
+        <outputs>
+          <param name="isRecording" type="Published Bool" />
+          <param name="isLoadingModel" type="Published Bool" />
+          <param name="lastTranscript" type="Published String" />
+          <param name="lastBenchmark" type="Published BenchmarkEntry?" />
+        </outputs>
+        <errors>
+          <error code="MODEL_LOAD_FAILED" />
+          <error code="TRANSCRIPTION_FAILED" />
+          <error code="AUDIO_ENGINE_FAILED" />
+        </errors>
+      </contract>
+      <interface>
+        <export-toggleRecording PURPOSE="Запуск или остановка записи" />
+        <export-setShortcut PURPOSE="Установка глобальной горячей клавиши" />
+        <export-resetToDefaults PURPOSE="Сброс настроек к значениям по умолчанию" />
+        <export-openBenchmarkLog PURPOSE="Открыть папку с логами бенчмарка" />
+        <export-clearBenchmarkLog PURPOSE="Очистить логи бенчмарка" />
+      </interface>
+      <depends>M-MODEL-SERVICE, M-AUDIO-RECORDER, M-TEXT-INJECTOR, M-HOTKEY-MANAGER, M-SYSTEM-DICTATION-INTERCEPTOR, M-DICTATION-WIDGET, M-BENCHMARK-STORE</depends>
+      <target>
+        <source>Sources/NemotronDictate/AppState.swift</source>
+        <tests>Tests/NemotronDictateTests/AppStateTests.swift</tests>
+      </target>
+      <observability>
+        <log-prefix>[AppState]</log-prefix>
+        <critical-block>BLOCK_TOGGLE_RECORDING</critical-block>
+        <critical-block>BLOCK_TRANSCRIBE</critical-block>
+      </observability>
+      <verification-ref>V-M-APP-STATE</verification-ref>
+      <notes>
+        <note-1>@MainActor: весь UI-state должен обновляться на главном потоке.</note-1>
+        <note-2>Сохранение настроек через UserDefaults + JSON.</note-2>
+      </notes>
+    </M-APP-STATE>
+
+    <M-MODEL-SERVICE NAME="ModelService" TYPE="CORE_LOGIC" LAYER="1" ORDER="1" STATUS="implemented">
+      <contract>
+        <purpose>Актор-обёртка над NemotronStreamingASRModel: lazy-загрузка, инференс, выгрузка.</purpose>
+        <inputs>
+          <param name="language" type="String" />
+          <param name="samples" type="[Float]" />
+          <param name="progress" type="(Double, String) -> Void" />
+        </inputs>
+        <outputs>
+          <param name="text" type="String" />
+          <param name="isLoaded" type="Bool" />
+        </outputs>
+        <errors>
+          <error code="MODEL_LOAD_FAILED" />
+          <error code="TRANSCRIPTION_FAILED" />
+        </errors>
+      </contract>
+      <interface>
+        <export-load PURPOSE="Загрузить модель по требованию" />
+        <export-transcribe PURPOSE="Распознать аудио-сэмплы" />
+        <export-unload PURPOSE="Выгрузить модель из памяти" />
+      </interface>
+      <depends>NemotronStreamingASR (external)</depends>
+      <target>
+        <source>Sources/NemotronDictate/ModelService.swift</source>
+        <tests>Tests/NemotronDictateTests/ModelServiceTests.swift</tests>
+      </target>
+      <observability>
+        <log-prefix>[ModelService]</log-prefix>
+        <critical-block>BLOCK_LOAD_MODEL</critical-block>
+        <critical-block>BLOCK_TRANSCRIBE_AUDIO</critical-block>
+      </observability>
+      <verification-ref>V-M-MODEL-SERVICE</verification-ref>
+      <notes>
+        <note-1>NemotronStreamingASRModel не Sendable — весь доступ через actor.</note-1>
+      </notes>
+    </M-MODEL-SERVICE>
+
+    <M-AUDIO-RECORDER NAME="AudioRecorder" TYPE="CORE_LOGIC" LAYER="0" ORDER="1" STATUS="implemented">
+      <contract>
+        <purpose>Запись аудио с микрофона, конвертация в 16kHz mono float и публикация уровня сигнала.</purpose>
+        <inputs>
+          <param name="AVAudioEngine" type="system" />
+        </inputs>
+        <outputs>
+          <param name="samples" type="[Float]" />
+          <param name="levelPublisher" type="AnyPublisher&lt;CGFloat, Never&gt;" />
+        </outputs>
+        <errors>
+          <error code="AUDIO_ENGINE_START_FAILED" />
+          <error code="FORMAT_CONVERSION_FAILED" />
+        </errors>
+      </contract>
+      <interface>
+        <export-start PURPOSE="Начать запись" />
+        <export-stop PURPOSE="Остановить запись и вернуть сэмплы" />
+      </interface>
+      <depends>AVFoundation</depends>
+      <target>
+        <source>Sources/NemotronDictate/AudioRecorder.swift</source>
+        <tests>Tests/NemotronDictateTests/AudioRecorderTests.swift</tests>
+      </target>
+      <observability>
+        <log-prefix>[AudioRecorder]</log-prefix>
+        <critical-block>BLOCK_START_RECORDING</critical-block>
+        <critical-block>BLOCK_STOP_RECORDING</critical-block>
+      </observability>
+      <verification-ref>V-M-AUDIO-RECORDER</verification-ref>
+    </M-AUDIO-RECORDER>
+
+    <M-TEXT-INJECTOR NAME="TextInjector" TYPE="CORE_LOGIC" LAYER="0" ORDER="2" STATUS="implemented">
+      <contract>
+        <purpose>Вставка произвольного текста в активное приложение посимвольно через CGEvent unicode strings.</purpose>
+        <inputs>
+          <param name="text" type="String" />
+        </inputs>
+        <outputs>
+          <param name="sideEffect" type="CGEvent posted to cghidEventTap" />
+        </outputs>
+        <errors>
+          <error code="INJECTION_FAILED" />
+        </errors>
+      </contract>
+      <interface>
+        <export-type PURPOSE="Вставить текст в активное текстовое поле" />
+      </interface>
+      <depends>CoreGraphics</depends>
+      <target>
+        <source>Sources/NemotronDictate/TextInjector.swift</source>
+        <tests>Tests/NemotronDictateTests/TextInjectorTests.swift</tests>
+      </target>
+      <observability>
+        <log-prefix>[TextInjector]</log-prefix>
+        <critical-block>BLOCK_TYPE_TEXT</critical-block>
+      </observability>
+      <verification-ref>V-M-TEXT-INJECTOR</verification-ref>
+    </M-TEXT-INJECTOR>
+
+    <M-HOTKEY-MANAGER NAME="HotkeyManager" TYPE="INTEGRATION" LAYER="1" ORDER="2" STATUS="implemented">
+      <contract>
+        <purpose>Глобальный hotkey через CGEventTap: перехватывает keyCode + modifierFlags и вызывает handler.</purpose>
+        <inputs>
+          <param name="keyCode" type="Int" />
+          <param name="modifierFlags" type="CGEventFlags" />
+          <param name="handler" type="() -> Void" />
+        </inputs>
+        <outputs>
+          <param name="eventSuppressed" type="Bool" />
+        </outputs>
+        <errors>
+          <error code="TAP_CREATION_FAILED" />
+        </errors>
+      </contract>
+      <interface>
+        <export-init PURPOSE="Установить глобальный hotkey" />
+      </interface>
+      <depends>CoreGraphics, ApplicationServices</depends>
+      <target>
+        <source>Sources/NemotronDictate/HotkeyManager.swift</source>
+        <tests>Tests/NemotronDictateTests/HotkeyManagerTests.swift</tests>
+      </target>
+      <observability>
+        <log-prefix>[HotkeyManager]</log-prefix>
+        <critical-block>BLOCK_HANDLE_KEY_DOWN</critical-block>
+      </observability>
+      <verification-ref>V-M-HOTKEY-MANAGER</verification-ref>
+    </M-HOTKEY-MANAGER>
+
+    <M-SYSTEM-DICTATION-INTERCEPTOR NAME="SystemDictationInterceptor" TYPE="INTEGRATION" LAYER="1" ORDER="3" STATUS="implemented">
+      <contract>
+        <purpose>Перехват выделенной системной клавиши диктовки (keyCode 176) до того, как её обработает macOS.</purpose>
+        <inputs>
+          <param name="handler" type="() -> Void" />
+        </inputs>
+        <outputs>
+          <param name="eventSuppressed" type="Bool" />
+        </outputs>
+        <errors>
+          <error code="TAP_CREATION_FAILED" />
+        </errors>
+      </contract>
+      <interface>
+        <export-init PURPOSE="Установить перехватчик системной клавиши диктовки" />
+        <export-invalidate PURPOSE="Отключить перехватчик" />
+      </interface>
+      <depends>CoreGraphics, ApplicationServices</depends>
+      <target>
+        <source>Sources/NemotronDictate/SystemDictationInterceptor.swift</source>
+        <tests>Tests/NemotronDictateTests/SystemDictationInterceptorTests.swift</tests>
+      </target>
+      <observability>
+        <log-prefix>[SystemDictationInterceptor]</log-prefix>
+        <critical-block>BLOCK_INTERCEPT_DICTATION_KEY</critical-block>
+      </observability>
+      <verification-ref>V-M-SYSTEM-DICTATION-INTERCEPTOR</verification-ref>
+    </M-SYSTEM-DICTATION-INTERCEPTOR>
+
+    <M-DICTATION-WIDGET NAME="DictationWidget" TYPE="UI_COMPONENT" LAYER="2" ORDER="2" STATUS="implemented">
+      <contract>
+        <purpose>Оверлей виджета записи в нижней части экрана с таймером и индикатором уровня звука.</purpose>
+        <inputs>
+          <param name="audioLevelPublisher" type="AnyPublisher&lt;CGFloat, Never&gt;?" />
+        </inputs>
+        <outputs>
+          <param name="visible" type="Bool" />
+          <param name="elapsedSeconds" type="Double" />
+        </outputs>
+      </contract>
+      <interface>
+        <export-show PURPOSE="Показать виджет и подписаться на уровень звука" />
+        <export-hide PURPOSE="Скрыть виджет с анимацией" />
+      </interface>
+      <depends>M-AUDIO-RECORDER, AppKit, SwiftUI, Combine</depends>
+      <target>
+        <source>Sources/NemotronDictate/DictationWidgetManager.swift, Sources/NemotronDictate/DictationWidgetView.swift, Sources/NemotronDictate/AudioWaveformView.swift</source>
+        <tests>Tests/NemotronDictateTests/DictationWidgetTests.swift</tests>
+      </target>
+      <observability>
+        <log-prefix>[DictationWidget]</log-prefix>
+        <critical-block>BLOCK_SHOW_WIDGET</critical-block>
+        <critical-block>BLOCK_HIDE_WIDGET</critical-block>
+      </observability>
+      <verification-ref>V-M-DICTATION-WIDGET</verification-ref>
+    </M-DICTATION-WIDGET>
+
+    <M-MENU-VIEW NAME="MenuView" TYPE="UI_COMPONENT" LAYER="2" ORDER="3" STATUS="implemented">
+      <contract>
+        <purpose>Меню приложения в строке меню: статус, управление записью, настройки языка/горячей клавиши/keep-warm, бенчмарк.</purpose>
+        <inputs>
+          <param name="appState" type="AppState" />
+        </inputs>
+        <outputs>
+          <param name="userActions" type="@Published state changes" />
+        </outputs>
+      </contract>
+      <interface>
+        <export-body PURPOSE="SwiftUI View меню-бар приложения" />
+      </interface>
+      <depends>M-APP-STATE, SwiftUI, AppKit</depends>
+      <target>
+        <source>Sources/NemotronDictate/MenuView.swift, Sources/NemotronDictate/NemotronDictateApp.swift</source>
+        <tests>Tests/NemotronDictateTests/MenuViewTests.swift</tests>
+      </target>
+      <observability>
+        <log-prefix>[MenuView]</log-prefix>
+        <critical-block>BLOCK_TOGGLE_KEEP_WARM</critical-block>
+      </observability>
+      <verification-ref>V-M-MENU-VIEW</verification-ref>
+    </M-MENU-VIEW>
+
+    <M-BENCHMARK-STORE NAME="BenchmarkStore" TYPE="UTILITY" LAYER="0" ORDER="3" STATUS="implemented">
+      <contract>
+        <purpose>Сохранение записей бенчмарка в JSONL-файл в Application Support.</purpose>
+        <inputs>
+          <param name="BenchmarkSession" type="BenchmarkSession" />
+          <param name="transcript" type="String" />
+          <param name="language" type="String" />
+        </inputs>
+        <outputs>
+          <param name="BenchmarkEntry" type="BenchmarkEntry" />
+        </outputs>
+      </contract>
+      <interface>
+        <export-append PURPOSE="Добавить запись бенчмарка" />
+        <export-openInFinder PURPOSE="Открыть папку с логами" />
+        <export-clear PURPOSE="Очистить лог" />
+      </interface>
+      <depends>Foundation</depends>
+      <target>
+        <source>Sources/NemotronDictate/AppState.swift (BenchmarkEntry, BenchmarkStore, BenchmarkSession)</source>
+        <tests>Tests/NemotronDictateTests/BenchmarkStoreTests.swift</tests>
+      </target>
+      <observability>
+        <log-prefix>[BenchmarkStore]</log-prefix>
+        <critical-block>BLOCK_APPEND_BENCHMARK</critical-block>
+      </observability>
+      <verification-ref>V-M-BENCHMARK-STORE</verification-ref>
+    </M-BENCHMARK-STORE>
+
+    <M-CLI NAME="NemotronDictateCLI" TYPE="ENTRY_POINT" LAYER="2" ORDER="4" STATUS="implemented">
+      <contract>
+        <purpose>Консольная утилита nemotron для транскрипции аудиофайлов с поддержкой batch-режима и JSON-вывода.</purpose>
+        <inputs>
+          <param name="filePaths" type="[String]" />
+          <param name="language" type="String" />
+          <param name="format" type="txt | json" />
+          <param name="keepWarm" type="Bool" />
+        </inputs>
+        <outputs>
+          <param name="stdout" type="String / JSON" />
+          <param name="files" type="optional output files" />
+        </outputs>
+        <errors>
+          <error code="ARGUMENT_PARSE_FAILED" />
+          <error code="MODEL_LOAD_FAILED" />
+          <error code="AUDIO_LOAD_FAILED" />
+          <error code="TRANSCRIPTION_FAILED" />
+        </errors>
+      </contract>
+      <interface>
+        <export-main PURPOSE="Точка входа CLI" />
+      </interface>
+      <depends>M-AUDIO-FILE-LOADER, NemotronStreamingASR (external)</depends>
+      <target>
+        <source>Sources/NemotronDictateCLI/NemotronDictateCLI.swift, Sources/NemotronDictateCLI/Arguments.swift</source>
+        <tests>Tests/NemotronDictateCLITests/ArgumentsTests.swift</tests>
+      </target>
+      <observability>
+        <log-prefix>[CLI]</log-prefix>
+        <critical-block>BLOCK_PROCESS_FILE</critical-block>
+      </observability>
+      <verification-ref>V-M-CLI</verification-ref>
+    </M-CLI>
+
+    <M-AUDIO-FILE-LOADER NAME="AudioFileLoader" TYPE="UTILITY" LAYER="0" ORDER="4" STATUS="implemented">
+      <contract>
+        <purpose>Декодирование аудиофайлов в 16kHz mono float сэмплы для CLI и бенчмарка.</purpose>
+        <inputs>
+          <param name="url" type="URL" />
+        </inputs>
+        <outputs>
+          <param name="samples" type="[Float]" />
+        </outputs>
+        <errors>
+          <error code="CANNOT_OPEN" />
+          <error code="CANNOT_CREATE_TARGET_FORMAT" />
+          <error code="CANNOT_CREATE_CONVERTER" />
+          <error code="CONVERSION_FAILED" />
+        </errors>
+      </contract>
+      <interface>
+        <export-loadSamples PURPOSE="Загрузить сэмплы из аудиофайла" />
+      </interface>
+      <depends>AVFoundation</depends>
+      <target>
+        <source>Sources/NemotronDictateCLI/AudioFileLoader.swift</source>
+        <tests>Tests/NemotronDictateCLITests/AudioFileLoaderTests.swift</tests>
+      </target>
+      <observability>
+        <log-prefix>[AudioFileLoader]</log-prefix>
+        <critical-block>BLOCK_LOAD_SAMPLES</critical-block>
+      </observability>
+      <verification-ref>V-M-AUDIO-FILE-LOADER</verification-ref>
+    </M-AUDIO-FILE-LOADER>
+
+    <M-BENCHMARK NAME="NemotronDictateBenchmark" TYPE="ENTRY_POINT" LAYER="2" ORDER="5" STATUS="implemented">
+      <contract>
+        <purpose>Измерение cold/warm model load, inference time, RTF и peak RAM на синтетическом аудио.</purpose>
+        <inputs>
+          <param name="modelId" type="String (defaultModelId)" />
+        </inputs>
+        <outputs>
+          <param name="stdout metrics" type="coldLoadMs, warmLoadMs, inferenceMs, rtf, peakMemoryMB" />
+        </outputs>
+      </contract>
+      <interface>
+        <export-main PURPOSE="Точка входа бенчмарка" />
+      </interface>
+      <depends>NemotronStreamingASR (external)</depends>
+      <target>
+        <source>Sources/NemotronDictateBenchmark/main.swift</source>
+      </target>
+      <observability>
+        <log-prefix>[Benchmark]</log-prefix>
+        <critical-block>BLOCK_BENCHMARK_INFERENCE</critical-block>
+      </observability>
+      <verification-ref>V-M-BENCHMARK</verification-ref>
+    </M-BENCHMARK>
+
+    <M-DOWNLOAD-MODEL NAME="DownloadModelScript" TYPE="SCRIPT" LAYER="0" ORDER="5" STATUS="implemented">
+      <contract>
+        <purpose>Python-скрипт для ручного скачивания CoreML-модели с HuggingFace с прогрессом, докачкой и retries.</purpose>
+        <inputs>
+          <param name="repo" type="String" />
+          <param name="cache-dir" type="Path" />
+        </inputs>
+        <outputs>
+          <param name="files on disk" type="cached model files" />
+        </outputs>
+      </contract>
+      <interface>
+        <export-main PURPOSE="Скачать модель из HuggingFace" />
+      </interface>
+      <depends>Python 3 stdlib</depends>
+      <target>
+        <source>Scripts/download-model.py</source>
+      </target>
+      <verification-ref>V-M-DOWNLOAD-MODEL</verification-ref>
+    </M-DOWNLOAD-MODEL>
+  </Modules>
+
+  <DataFlow>
+    <DF-001 NAME="StartDictation" TRIGGER="global hotkey press">
+      <step-1>HotkeyManager перехватывает keyDown с подходящим keyCode/modifierFlags и вызывает handler.</step-1>
+      <step-2>AppState.toggleRecording запускает новую сессию BenchmarkSession.</step-2>
+      <step-3>AudioRecorder.start настраивает AVAudioEngine, installTap и конвертацию в 16kHz mono float.</step-3>
+      <step-4>DictationWidgetManager.show открывает оверлей и подписывается на audioLevelPublisher.</step-4>
+      <evidence>[HotkeyManager][BLOCK_HANDLE_KEY_DOWN], [AppState][BLOCK_TOGGLE_RECORDING], [AudioRecorder][BLOCK_START_RECORDING], [DictationWidget][BLOCK_SHOW_WIDGET]</evidence>
+    </DF-001>
+
+    <DF-002 NAME="StopDictationAndInject" TRIGGER="global hotkey press while recording">
+      <step-1>HotkeyManager/SystemDictationInterceptor передаёт stop в AppState.toggleRecording.</step-1>
+      <step-2>AudioRecorder.stop возвращает [Float] сэмплы.</step-2>
+      <step-3>ModelService.load загружает NemotronStreamingASRModel (или использует кэшированный) с progress callback.</step-3>
+      <step-4>ModelService.transcribe вызывает transcribeAudio(samples, sampleRate: 16000, language).</step-4>
+      <step-5>TextInjector.type вставляет распознанный текст в активное приложение.</step-5>
+      <step-6>BenchmarkStore.append сохраняет BenchmarkEntry в ~/Library/Application Support/NemotronDictate/benchmarks.jsonl.</step-6>
+      <step-7>Если keepWarmEnabled == false, ModelService.unload освобождает память.</step-7>
+      <evidence>[AppState][BLOCK_TRANSCRIBE], [ModelService][BLOCK_LOAD_MODEL], [ModelService][BLOCK_TRANSCRIBE_AUDIO], [TextInjector][BLOCK_TYPE_TEXT], [BenchmarkStore][BLOCK_APPEND_BENCHMARK]</evidence>
+    </DF-002>
+
+    <DF-003 NAME="CLITranscribe" TRIGGER="shell command">
+      <step-1>parseArguments разбирает флаги и список файлов.</step-1>
+      <step-2>NemotronStreamingASRModel.fromPretrained загружает модель.</step-2>
+      <step-3>AudioFileLoader.loadSamples декодирует каждый файл в 16kHz mono float.</step-3>
+      <step-4>transcribeAudio выполняет инференс.</step-4>
+      <step-5>Результат выводится в stdout как txt или JSON, либо пишется в output-dir.</step-5>
+      <step-6>Если keepWarm == false, модель выгружается.</step-6>
+      <evidence>[CLI][BLOCK_PROCESS_FILE], [AudioFileLoader][BLOCK_LOAD_SAMPLES]</evidence>
+    </DF-003>
+
+    <DF-004 NAME="Benchmark" TRIGGER="swift run NemotronDictateBenchmark">
+      <step-1>Генерация 5-секундной синусоиды 440 Hz.</step-1>
+      <step-2>Холодная загрузка модели и замер времени/памяти.</step-2>
+      <step-3>Warm-up инференс.</step-3>
+      <step-4>Benchmark-инференс и расчёт RTF.</step-4>
+      <step-5>Выгрузка модели и тёплая загрузка.</step-5>
+      <step-6>Второй инференс.</step-6>
+      <evidence>[Benchmark][BLOCK_BENCHMARK_INFERENCE], stdout metrics</evidence>
+    </DF-004>
+  </DataFlow>
+
+  <ImplementationOrder>
+    <Phase-1 name="Foundation" status="done">
+      <goal>Core-модули работают и собираются; бенчмарк проходит.</goal>
+      <step-1 module="M-AUDIO-RECORDER" status="done" verification="V-M-AUDIO-RECORDER">Запись и конвертация аудио реализованы.</step-1>
+      <step-2 module="M-TEXT-INJECTOR" status="done" verification="V-M-TEXT-INJECTOR">Вставка текста через CGEvent реализована.</step-2>
+      <step-3 module="M-MODEL-SERVICE" status="done" verification="V-M-MODEL-SERVICE">Актор-обёртка над NemotronStreamingASRModel реализована.</step-3>
+      <step-4 module="M-BENCHMARK-STORE" status="done" verification="V-M-BENCHMARK-STORE">Сохранение бенчмарков в JSONL реализовано.</step-4>
+    </Phase-1>
+
+    <Phase-2 name="Integration" status="done">
+      <goal>Глобальные горячие клавиши и перехват системной диктовки работают.</goal>
+      <step-1 module="M-HOTKEY-MANAGER" status="done" verification="V-M-HOTKEY-MANAGER">Глобальный hotkey через CGEventTap реализован.</step-1>
+      <step-2 module="M-SYSTEM-DICTATION-INTERCEPTOR" status="done" verification="V-M-SYSTEM-DICTATION-INTERCEPTOR">Перехват dedicated Dictation key (keyCode 176) реализован.</step-2>
+    </Phase-2>
+
+    <Phase-3 name="UI" status="done">
+      <goal>Пользовательский интерфейс меню-бара и оверлея функционален.</goal>
+      <step-1 module="M-DICTATION-WIDGET" status="done" verification="V-M-DICTATION-WIDGET">Оверлей виджета записи реализован.</step-1>
+      <step-2 module="M-MENU-VIEW" status="done" verification="V-M-MENU-VIEW">Меню и настройки реализованы.</step-2>
+      <step-3 module="M-APP-STATE" status="done" verification="V-M-APP-STATE">Состояние приложения и жизненный цикл интегрированы.</step-3>
+    </Phase-3>
+
+    <Phase-4 name="Tools" status="done">
+      <goal>CLI и бенчмарк доступны для сборки и использования.</goal>
+      <step-1 module="M-AUDIO-FILE-LOADER" status="done" verification="V-M-AUDIO-FILE-LOADER">Загрузка аудиофайлов в CLI реализована.</step-1>
+      <step-2 module="M-CLI" status="done" verification="V-M-CLI">CLI-утилита nemotron реализована.</step-2>
+      <step-3 module="M-BENCHMARK" status="done" verification="V-M-BENCHMARK">Бенчмарк реализован.</step-3>
+      <step-4 module="M-DOWNLOAD-MODEL" status="done" verification="V-M-DOWNLOAD-MODEL">Скрипт скачивания модели реализован.</step-4>
+    </Phase-4>
+
+    <Phase-5 name="Hardening" status="pending">
+      <goal>Добавить автоматические тесты, структурированное логирование и устойчивость к ошибкам.</goal>
+      <step-1 module="M-AUDIO-RECORDER" status="pending" verification="V-M-AUDIO-RECORDER">Добавить unit-тесты с фейковым AVAudioEngine.</step-1>
+      <step-2 module="M-TEXT-INJECTOR" status="pending" verification="V-M-TEXT-INJECTOR">Добавить unit-тесты вставки текста.</step-2>
+      <step-3 module="M-CLI" status="pending" verification="V-M-CLI">Добавить тесты парсера аргументов.</step-3>
+      <step-4 module="M-APP-STATE" status="pending" verification="V-M-APP-STATE">Внедрить структурированное логирование и correlationId.</step-4>
+    </Phase-5>
+  </ImplementationOrder>
+
+  <ExecutionPolicy>
+    <default-profile>balanced</default-profile>
+    <controller-owns>docs/development-plan.xml, docs/knowledge-graph.xml, docs/verification-plan.xml, docs/requirements.xml, docs/technology.xml</controller-owns>
+    <worker-owns>Only module source files and module-local tests inside the approved write scope.</worker-owns>
+    <max-fix-attempts-per-step>2</max-fix-attempts-per-step>
+    <replan-trigger>Missing dependency, contradictory contract, or unclear external surface (NemotronStreamingASRModel, CGEventTap, AVAudioEngine).</replan-trigger>
+    <checkpoint-requirement>Every step must leave assumptions, commands run, evidence, and next action.</checkpoint-requirement>
+  </ExecutionPolicy>
+</DevelopmentPlan>

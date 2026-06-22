@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TechnologyStack VERSION="0.2.0">
+  <Runtime>macOS 15.0+</Runtime>
+  <Language>Swift 6+</Language>
+  <Framework>SwiftUI + AppKit + CoreGraphics + AVFoundation + Combine</Framework>
+
+  <Dependencies>
+    <dep name="speech-swift" version="branch main (revision af78e98)" purpose="Основная ASR-библиотека: NemotronStreamingASRModel, AudioCommon" />
+    <dep name="swift-argument-parser" version="1.8.2" purpose="Парсинг аргументов CLI ( NemotronDictateCLI )" />
+    <dep name="mlx-swift" version="0.31.4" purpose="Транзитивная зависимость speech-swift для inference" />
+    <dep name="whisperkit" version="1.0.0" purpose="Транзитивная зависимость speech-swift" />
+    <dep name="swift-log" version="1.13.2" purpose="Транзитивная зависимость; потенциально основа для структурированного логирования" />
+    <dep name="swift-transformers" version="1.3.3" purpose="Транзитивная зависимость speech-swift" />
+    <dep name="swift-huggingface" version="0.9.0" purpose="Транзитивная зависимость speech-swift" />
+    <dep name="async-http-client" version="1.34.0" purpose="Транзитивная зависимость для загрузки моделей" />
+    <dep name="hummingbird" version="2.16.0" purpose="Транзитивная зависимость" />
+    <dep name="swift-nio" version="2.101.0" purpose="Транзитивная зависимость hummingbird / async-http-client" />
+  </Dependencies>
+
+  <VersionConstraints>
+    <constraint lib="swift-tools-version" min="5.10" reason="Package.swift объявлен под swift-tools-version 5.10" />
+    <constraint lib="macOS" min="15.0" reason="Package.swift platforms: [.macOS(15.0)]" />
+    <constraint lib="Xcode" min="16.0" reason="README требует Xcode 16+ / Swift 6+" />
+    <constraint lib="speech-swift" reason="Привязан к ветке main — риск нестабильности API; при необходимости зафиксировать revision" />
+  </VersionConstraints>
+
+  <Tooling>
+    <tool name="workspace" value="Swift Package Manager" version="swift-tools-version 5.10" />
+    <tool name="build" value="swift build / make" version="bundled with Swift 6+" />
+    <tool name="ide" value="Xcode" version="16+" />
+    <tool name="package-manager" value="swift package" version="bundled with Swift 6+" />
+    <tool name="app-bundle" value="custom Makefile + codesign" version="ad-hoc" />
+    <tool name="test-runner" value="swift test" version="bundled with Swift 6+" />
+    <tool name="model-downloader" value="python3 Scripts/download-model.py" version="Python 3 stdlib only" />
+  </Tooling>
+
+  <PreferredAgentStack>
+    <preferred-runtime-library>speech-swift / NemotronStreamingASR</preferred-runtime-library>
+    <preferred-test-library>XCTest (swift test)</preferred-test-library>
+    <preferred-observability-library>os.log / swift-log</preferred-observability-library>
+    <discouraged-surface reason="В проекте почти не используется структурированное логирование; print выводит только ошибки разработки.">plain print logging in production paths</discouraged-surface>
+  </PreferredAgentStack>
+
+  <Testing>
+    <module-level>
+      <command>swift test --filter NemotronDictateTests</command>
+      <focus>Быстрые детерминированные unit- и contract-проверки отдельных модулей (AudioFileLoader, TextInjector, Arguments и т.д.).</focus>
+    </module-level>
+    <wave-level>
+      <command>make app &amp;&amp; swift run NemotronDictateBenchmark</command>
+      <focus>Проверка затронутых поверхностей: сборка .app, бенчмарк, CLI на реальном файле.</focus>
+    </wave-level>
+    <phase-level>
+      <command>swift build &amp;&amp; swift run NemotronDictateBenchmark</command>
+      <focus>Полная сборка всех трёх таргетов, ручной smoke-test UI и интеграционная уверенность.</focus>
+    </phase-level>
+    <mocking-policy>Предпочитать фейки и узкие стабы (например, фейк AudioRecorder, фейк NemotronStreamingASRModel) вместо широкого monkey-patching CGEvent или AVAudioEngine.</mocking-policy>
+  </Testing>
+
+  <Observability>
+    <logger>В текущей версии: print / os.log / stderr. Рекомендуется перейти на swift-log + os.log со структурированными полями.</logger>
+    <log-format-recommended>[ModuleName][functionName][BLOCK_NAME] message { correlationId, ... }</log-format-recommended>
+    <required-fields>correlationId (session-id диктовки), module, function, block, result, latencyMs</required-fields>
+    <redaction>Никогда не логировать аудиоданные, полные транскрипции конфиденциального содержания, пути к пользовательским файлам без необходимости и API-ключи.</redaction>
+  </Observability>
+
+  <AutonomyPolicy>
+    <default-execution-profile>balanced</default-execution-profile>
+    <max-fix-attempts-per-step>2</max-fix-attempts-per-step>
+    <replan-trigger>Отсутствие зависимости, противоречивый контракт, неясный surface сторонней библиотеки (speech-swift / NemotronStreamingASRModel).</replan-trigger>
+    <checkpoint-requirement>Каждый завершённый шаг должен фиксировать предположения, выполненные команды, собранные доказательства и следующее действие.</checkpoint-requirement>
+  </AutonomyPolicy>
+
+  <DeliveryShape>
+    <shape>Меню-бар приложение NemotronDictate.app для macOS, консольная утилита nemotron и бенчмарк NemotronDictateBenchmark. Распространение через сборку Makefile + ad-hoc codesign.</shape>
+  </DeliveryShape>
+</TechnologyStack>
